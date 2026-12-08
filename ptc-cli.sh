@@ -8,7 +8,7 @@ set -euo pipefail  # Strict mode: exit on errors, undefined variables and pipe e
 # Constants
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || true; readonly SCRIPT_DIR
 SCRIPT_NAME="$(basename "$0")"; readonly SCRIPT_NAME
-readonly VERSION="1.5.15"
+readonly VERSION="1.5.16"
 readonly PTC_USER_AGENT="ptc-cli/${VERSION}"
 
 # Colors for output
@@ -229,7 +229,7 @@ api_token_refused() {
 # Org #7308 (CLI-24, AGD-1; Eran 28 Oct 2026): `ptc auth login` - the human, never the agent, hands this CLI the agent
 # token, saved as PTC_API_TOKEN=<token>, mode 600, to ptc_credentials_file after PTC verified it (GET auth/check: it needs
 # only the token and answers 200 to any live token; org row 7344: GET languages is project-scoped and answers every agent
-# token that names no project 401; the bearer goes to curl through --config on stdin, never on an argument list). The
+# token that names no project 400, org row 8089; the bearer goes to curl through --config on stdin, never on an argument list). The
 # value is never printed.
 # Org row 7352 (API-38; Eran 29 Oct 2026): at a terminal with nothing on stdin it signs the human in through the browser
 # (the device-code form: PTC answers a link and a code, the human approves them on PTC signed in as themselves, the CLI
@@ -5668,8 +5668,16 @@ cmd_init() {
                 log_debug "Response: $body"
                 return 1
                 ;;
-            401|403)
-                log_error "detect_config rejected the API token (HTTP $http_code)."
+            401)
+                log_error "$(api_token_refused)"
+                return 1
+                ;;
+            400|403)
+                # Org row 8108: PTC says why in plain words (a valid agent token with no project is 400, a project
+                # out of reach 403, org row 8089); print its message, never a bare status.
+                local refusal
+                refusal=$(json_string_field "$body" "message")
+                log_error "${refusal:-PTC refused the request. Check the project id in your .ptc-config.yml (guide.project_id).}"
                 return 1
                 ;;
             404)
@@ -9635,7 +9643,7 @@ print(d.get("word_cost") if d.get("word_cost") is not None else "", "" if b is N
         if [[ -n "$uncounted" && -z "$token" ]]; then
             log_warning "ptc estimate: set PTC_API_TOKEN (or PTC_AGENT_TOKEN) to have PTC count the files no local reader covers"
         elif [[ -n "$uncounted" && -n "${PTC_ORG_TOKEN:-}" && -z "${PTC_API_TOKEN:-}" && -z "$(_estimate_project_id "$project_flag" "$cfg" "$root")" ]]; then
-            # Org #7608: an agent token counts only for a named project; PTC would answer 401 for every file.
+            # Org #7608: an agent token counts only for a named project; PTC would answer 400 for every file (org row 8089).
             log_warning "ptc estimate: PTC counts $(printf '%s\n' "$uncounted" | grep -c .) file(s) no local reader covers (.strings, XML, PHP, ...) only for a named project, and none is named: pass --project-id N (the guide session's project), set PTC_GUIDE_PROJECT_ID, or give -c a config with guide.project_id. They are listed as not counted."
         elif [[ -n "$uncounted" ]]; then
             local pid="" ehdr=() path code hdrs try body_file
